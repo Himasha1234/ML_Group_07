@@ -1,0 +1,34 @@
+@"
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.ipynb_checkpoints/
+
+# Large datasets & raw files (keep large data out of Git)
+*.csv
+*.xlsx
+*.xls
+*.parquet
+*.zip
+*.7z
+*.tar.gz
+!data/README.md
+
+# Trained model weights & runtime telemetry
+models/*.pkl
+models/*.joblib
+models/*.pt
+models/*.pth
+models/*.h5
+app/latest_telemetry.json
+*.log
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+"@ | Out-File -FilePath .gitignore -Encoding utf8
