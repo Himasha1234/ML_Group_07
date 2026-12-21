@@ -1,5 +1,4 @@
-@"
-# Python & virtual environments
+﻿# Python & virtual environments
 __pycache__/
 *.py[cod]
 *$py.class
@@ -31,4 +30,3 @@ app/latest_telemetry.json
 .DS_Store
 Thumbs.db
 .vscode/
-"@ | Out-File -FilePath .gitignore -Encoding utf8
