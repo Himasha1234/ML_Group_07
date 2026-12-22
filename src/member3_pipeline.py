@@ -1,6 +1,8 @@
 import numpy as np
 from sklearn.metrics import (
+    accuracy_score,
     average_precision_score,
+    confusion_matrix,
     f1_score,
     precision_score,
     recall_score,
@@ -33,13 +35,16 @@ def find_best_threshold(y_true, y_prob):
 
 def eval_split(y_true, y_prob, threshold):
     preds = (y_prob >= threshold).astype(int)
+    cm = confusion_matrix(y_true, preds).tolist()
     return {
         "threshold": threshold,
-        "f1": float(f1_score(y_true, preds, zero_division=0)),
+        "accuracy": float(accuracy_score(y_true, preds)),
         "precision": float(precision_score(y_true, preds, zero_division=0)),
         "recall": float(recall_score(y_true, preds, zero_division=0)),
+        "f1": float(f1_score(y_true, preds, zero_division=0)),
         "roc_auc": float(roc_auc_score(y_true, y_prob)) if len(np.unique(y_true)) > 1 else None,
         "pr_auc": float(average_precision_score(y_true, y_prob)) if len(np.unique(y_true)) > 1 else None,
+        "confusion_matrix": cm,
     }
 
 
@@ -97,6 +102,8 @@ def main():
     best_thresh, _ = find_best_threshold(y_val, val_probs)
 
     test_probs = mlp.predict_proba(X_test)[:, 1]
+    test_preds_tuned = (test_probs >= best_thresh).astype(int)
+
     metrics = {
         "model": "Member3_MLP_Enriched",
         "n_features": len(feat_cols),
@@ -112,14 +119,15 @@ def main():
         metrics=metrics,
         y_test=y_test,
         test_probs=test_probs,
+        test_preds=test_preds_tuned,
     )
 
     print(
         f"Done! Features: {len(feat_cols)} | Tuned threshold (val): {best_thresh:.3f} | "
-        f"Test F1 (tuned): {metrics['test_tuned']['f1']:.4f}"
+        f"Test F1 (tuned): {metrics['test_tuned']['f1']:.4f} | "
+        f"Test Acc (tuned): {metrics['test_tuned']['accuracy']:.4f}"
     )
 
 
 if __name__ == "__main__":
     main()
-    

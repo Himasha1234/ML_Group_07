@@ -1,8 +1,9 @@
 import json
 from pathlib import Path
+
 import joblib
 import matplotlib.pyplot as plt
-from sklearn.metrics import precision_recall_curve
+from sklearn.metrics import ConfusionMatrixDisplay, RocCurveDisplay, precision_recall_curve
 
 
 def save_member3_artifacts(
@@ -10,6 +11,7 @@ def save_member3_artifacts(
     metrics: dict,
     y_test,
     test_probs,
+    test_preds,
     reports_dir: str = "reports/member3",
     models_dir: str = "models/member3",
 ):
@@ -19,10 +21,11 @@ def save_member3_artifacts(
     mod_path.mkdir(parents=True, exist_ok=True)
 
     # 1. Metrics JSON
-    metrics_file = rep_path / "member3_metrics.json"
-    metrics_file.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+    (rep_path / "member3_metrics.json").write_text(
+        json.dumps(metrics, indent=2), encoding="utf-8"
+    )
 
-    # 2. Training loss curve (if available)
+    # 2. Loss curve
     clf = model.named_steps.get("clf") if hasattr(model, "named_steps") else model
     loss_curve = getattr(clf, "loss_curve_", None)
     if loss_curve:
@@ -33,10 +36,10 @@ def save_member3_artifacts(
         plt.ylabel("Log Loss")
         plt.grid(True, alpha=0.3)
         plt.tight_layout()
-        plt.savefig(rep_path / "member3_training_curves.png", dpi=150)
+        plt.savefig(rep_path / "member3_loss_curve.png", dpi=150)
         plt.close()
 
-    # 3. Precision-Recall curve
+    # 3. PR curve
     prec, rec, _ = precision_recall_curve(y_test, test_probs)
     plt.figure(figsize=(7, 4))
     plt.plot(rec, prec)
@@ -48,5 +51,22 @@ def save_member3_artifacts(
     plt.savefig(rep_path / "member3_pr_curve.png", dpi=150)
     plt.close()
 
-    # 4. Saved model (local only; do not commit models/*)
+    # 4. ROC curve
+    fig, ax = plt.subplots(figsize=(7, 4))
+    RocCurveDisplay.from_predictions(y_test, test_probs, ax=ax)
+    ax.set_title("Member 3 MLP — Test ROC Curve")
+    ax.grid(True, alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(rep_path / "member3_roc_curve.png", dpi=150)
+    plt.close(fig)
+
+    # 5. Confusion Matrix
+    fig, ax = plt.subplots(figsize=(5.5, 4.5))
+    ConfusionMatrixDisplay.from_predictions(y_test, test_preds, ax=ax, cmap="Blues")
+    ax.set_title("Member 3 MLP — Test Confusion Matrix")
+    fig.tight_layout()
+    fig.savefig(rep_path / "member3_confusion_matrix.png", dpi=150)
+    plt.close(fig)
+
+    # 6. Local model checkpoint (ignored by Git)
     joblib.dump(model, mod_path / "member3_mlp_pipeline.joblib")
