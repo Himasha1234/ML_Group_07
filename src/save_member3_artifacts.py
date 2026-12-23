@@ -25,10 +25,14 @@ def save_member3_artifacts(
         json.dumps(metrics, indent=2), encoding="utf-8"
     )
 
-    # 2. Loss curve
+    # 2. Loss curve (single canonical file: member3_loss_curve.png)
+    stale_training_curve = rep_path / "member3_training_curves.png"
+    if stale_training_curve.exists():
+        stale_training_curve.unlink()
+
     clf = model.named_steps.get("clf") if hasattr(model, "named_steps") else model
     loss_curve = getattr(clf, "loss_curve_", None)
-    if loss_curve:
+    if loss_curve is not None and len(loss_curve) > 0:
         plt.figure(figsize=(7, 4))
         plt.plot(range(1, len(loss_curve) + 1), loss_curve, marker="o", markersize=3)
         plt.title("Member 3 MLP — Training Loss Curve")

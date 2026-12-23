@@ -11,6 +11,7 @@ from sklearn.metrics import (
 from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import RobustScaler
+from sklearn.utils.class_weight import compute_sample_weight
 
 from src.build_survey_features import (
     attach_monthly_consumption_features,
@@ -25,12 +26,15 @@ from src.shared_base_pipeline import load_and_build_shared_splits
 def find_best_threshold(y_true, y_prob):
     thresholds = np.linspace(0.05, 0.95, 181)
     best_t, best_f1 = 0.5, -1.0
+    best_pr_auc = average_precision_score(y_true, y_prob) if len(np.unique(y_true)) > 1 else -1.0
+
     for t in thresholds:
         preds = (y_prob >= t).astype(int)
         score = f1_score(y_true, preds, zero_division=0)
         if score > best_f1:
             best_f1, best_t = score, float(t)
-    return best_t, best_f1
+
+    return best_t, float(best_f1), float(best_pr_auc)
 
 
 def eval_split(y_true, y_prob, threshold):
@@ -59,21 +63,25 @@ def main():
     )
 
     survey_df = build_household_survey_features(data_dir=data_dir)
-    df_train, feat_cols = attach_survey_features(df_train, survey_df, base_cols)
-    df_val, _ = attach_survey_features(df_val, survey_df, base_cols)
-    df_test, _ = attach_survey_features(df_test, survey_df, base_cols)
+    df_train, feat_cols = attach_survey_features(df_train, survey_df, list(base_cols))
+    df_val, val_survey_cols = attach_survey_features(df_val, survey_df, list(base_cols))
+    df_test, test_survey_cols = attach_survey_features(df_test, survey_df, list(base_cols))
 
     train_ids = df_train["household_ID"].unique()
     monthly_df = build_monthly_consumption_baseline(
         data_dir=data_dir, allowed_household_ids=train_ids
     )
-    df_train, feat_cols = attach_monthly_consumption_features(df_train, monthly_df, feat_cols)
-    df_val, _ = attach_monthly_consumption_features(df_val, monthly_df, feat_cols)
-    df_test, _ = attach_monthly_consumption_features(df_test, monthly_df, feat_cols)
+    df_train, feat_cols = attach_monthly_consumption_features(df_train, monthly_df, list(feat_cols))
+    df_val, val_cols = attach_monthly_consumption_features(df_val, monthly_df, list(val_survey_cols))
+    df_test, test_cols = attach_monthly_consumption_features(df_test, monthly_df, list(test_survey_cols))
+
+    assert feat_cols == val_cols == test_cols, "Feature parity mismatch across train/val/test!"
 
     X_train, y_train = df_train[feat_cols].to_numpy(), df_train["spike_target"].to_numpy()
     X_val, y_val = df_val[feat_cols].to_numpy(), df_val["spike_target"].to_numpy()
     X_test, y_test = df_test[feat_cols].to_numpy(), df_test["spike_target"].to_numpy()
+
+    sample_weights = compute_sample_weight(class_weight="balanced", y=y_train)
 
     mlp = Pipeline(
         steps=[
@@ -89,17 +97,17 @@ def main():
                     early_stopping=True,
                     validation_fraction=0.1,
                     n_iter_no_change=10,
-                    max_iter=80,
+                    max_iter=150,
                     random_state=42,
                 ),
             ),
         ]
     )
 
-    mlp.fit(X_train, y_train)
+    mlp.fit(X_train, y_train, clf__sample_weight=sample_weights)
 
     val_probs = mlp.predict_proba(X_val)[:, 1]
-    best_thresh, _ = find_best_threshold(y_val, val_probs)
+    best_thresh, best_val_f1, val_pr_auc = find_best_threshold(y_val, val_probs)
 
     test_probs = mlp.predict_proba(X_test)[:, 1]
     test_preds_tuned = (test_probs >= best_thresh).astype(int)
@@ -108,6 +116,7 @@ def main():
         "model": "Member3_MLP_Enriched",
         "n_features": len(feat_cols),
         "features": feat_cols,
+        "val_selection": {"best_f1": best_val_f1, "pr_auc": val_pr_auc},
         "val_default_0_5": eval_split(y_val, val_probs, 0.5),
         "val_tuned": eval_split(y_val, val_probs, best_thresh),
         "test_default_0_5": eval_split(y_test, test_probs, 0.5),
