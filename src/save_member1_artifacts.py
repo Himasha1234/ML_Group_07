@@ -3,6 +3,7 @@ import json
 import joblib
 import matplotlib.pyplot as plt
 import numpy as np
+from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     ConfusionMatrixDisplay,
     PrecisionRecallDisplay,
@@ -25,6 +26,7 @@ def main():
     models_dir.mkdir(parents=True, exist_ok=True)
     reports_dir.mkdir(parents=True, exist_ok=True)
 
+    # Load shared splits and survey features identically to the training pipeline.
     df_train, df_val, df_test, feature_cols = load_and_build_shared_splits(
         data_dir="data", n_households=250, random_state=42
     )
@@ -37,18 +39,18 @@ def main():
         df_train, df_val, df_test, feature_cols
     )
 
-    from sklearn.linear_model import LogisticRegression
-
     model = LogisticRegression(
         C=1.0, class_weight="balanced", max_iter=1000, random_state=42
     )
     model.fit(X_tr, y_tr)
 
+    # Lock threshold from validation; use test only for final reporting and plots.
     val_prob = model.predict_proba(X_va)[:, 1]
     best_th, best_val_f1 = _tune_threshold_f1(y_va, val_prob)
     test_prob = model.predict_proba(X_te)[:, 1]
     test_pred = (test_prob >= best_th).astype(int)
 
+    # Bundle model, scaler, feature order, and threshold for consistent inference.
     artifact = {
         "model": model,
         "scaler": scaler,
@@ -99,7 +101,10 @@ def main():
         y_te, test_pred, output_dict=True, zero_division=0
     )
     (reports_dir / "member1_metrics.json").write_text(
-        json.dumps({"threshold": best_th, "val_f1": best_val_f1, "test": report_dict}, indent=2)
+        json.dumps(
+            {"threshold": best_th, "val_f1": best_val_f1, "test": report_dict},
+            indent=2,
+        )
     )
     print("Saved:", artifact_path, "and plots in", reports_dir)
 

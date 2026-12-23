@@ -26,6 +26,7 @@ def _prepare_logistic_matrices(
     df_test: pd.DataFrame,
     feature_cols: list,
 ):
+    # Log-transform right-skewed consumption/hour features before linear scaling.
     skew_candidates = [
         "lag_1",
         "lag_2",
@@ -45,6 +46,7 @@ def _prepare_logistic_matrices(
         X_va[col] = np.log1p(np.clip(X_va[col], a_min=0.0, a_max=None))
         X_te[col] = np.log1p(np.clip(X_te[col], a_min=0.0, a_max=None))
 
+    # Fit StandardScaler strictly on train to prevent val/test leakage.
     scaler = StandardScaler()
     X_tr_scaled = scaler.fit_transform(X_tr)
     X_va_scaled = scaler.transform(X_va)
@@ -58,6 +60,7 @@ def _prepare_logistic_matrices(
 
 
 def _tune_threshold_f1(y_true: np.ndarray, y_prob: np.ndarray):
+    # Tune probability threshold on validation for F1 under class imbalance.
     best_th = 0.50
     best_f1 = -1.0
     for th in np.linspace(0.10, 0.90, 81):
@@ -69,7 +72,9 @@ def _tune_threshold_f1(y_true: np.ndarray, y_prob: np.ndarray):
     return best_th, float(best_f1)
 
 
-def _evaluate_split(split_name: str, y_true: np.ndarray, y_prob: np.ndarray, threshold: float):
+def _evaluate_split(
+    split_name: str, y_true: np.ndarray, y_prob: np.ndarray, threshold: float
+):
     y_pred = (y_prob >= threshold).astype(int)
     metrics = {
         "split": split_name,
@@ -95,12 +100,14 @@ def run_member1_logistic_pipeline(
     use_survey_features: bool = True,
     random_state: int = 42,
 ):
+    # 1. Load household-grouped base splits.
     df_train, df_val, df_test, feature_cols = load_and_build_shared_splits(
         data_dir=data_dir,
         n_households=n_households,
         random_state=random_state,
     )
 
+    # 2. Optionally attach household survey features.
     if use_survey_features:
         survey_df = build_household_survey_features(data_dir=data_dir)
         df_train, feature_cols = attach_survey_features(df_train, survey_df, feature_cols)
@@ -108,12 +115,16 @@ def run_member1_logistic_pipeline(
         df_test, _ = attach_survey_features(df_test, survey_df, feature_cols)
 
     print(f"Active features ({len(feature_cols)}): {feature_cols}")
-    print(f"Split sizes -> Train: {len(df_train)}, Val: {len(df_val)}, Test: {len(df_test)}")
+    print(
+        f"Split sizes -> Train: {len(df_train)}, Val: {len(df_val)}, Test: {len(df_test)}"
+    )
 
+    # 3. Transform and scale matrices leak-free.
     X_tr, y_tr, X_va, y_va, X_te, y_te, scaler = _prepare_logistic_matrices(
         df_train, df_val, df_test, feature_cols
     )
 
+    # 4. Balanced Logistic Regression baseline.
     model = LogisticRegression(
         C=1.0,
         class_weight="balanced",
@@ -122,19 +133,27 @@ def run_member1_logistic_pipeline(
     )
     model.fit(X_tr, y_tr)
 
+    # 5. Lock threshold on validation; evaluate test once.
     val_prob = model.predict_proba(X_va)[:, 1]
     best_th, best_val_f1 = _tune_threshold_f1(y_va, val_prob)
-    print(f"\nTuned threshold on Validation for max F1: {best_th:.2f} (Val F1={best_val_f1:.4f})")
+    print(
+        f"\nTuned threshold on Validation for max F1: {best_th:.2f} (Val F1={best_val_f1:.4f})"
+    )
 
     _evaluate_split("Validation", y_va, val_prob, best_th)
     test_prob = model.predict_proba(X_te)[:, 1]
     test_metrics = _evaluate_split("Test", y_te, test_prob, best_th)
 
     y_te_pred = (test_prob >= best_th).astype(int)
-    print("\nTest Classification Report:\n", classification_report(y_te, y_te_pred, digits=4, zero_division=0))
+    print(
+        "\nTest Classification Report:\n",
+        classification_report(y_te, y_te_pred, digits=4, zero_division=0),
+    )
 
     return model, scaler, feature_cols, test_metrics
 
 
 if __name__ == "__main__":
-    run_member1_logistic_pipeline(data_dir="data", n_households=250, use_survey_features=True)
+    run_member1_logistic_pipeline(
+        data_dir="data", n_households=250, use_survey_features=True
+    )

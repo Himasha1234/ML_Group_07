@@ -4,6 +4,7 @@ import pandas as pd
 
 
 def _find_survey_csv(root: Path, filename: str):
+    # Case-insensitive recursive lookup so subfolder layouts don't break loading.
     target = filename.lower()
     for p in sorted(root.rglob("*.csv")):
         if p.name.lower() == target:
@@ -12,6 +13,7 @@ def _find_survey_csv(root: Path, filename: str):
 
 
 def _to_yes_flag(series: pd.Series) -> pd.Series:
+    # Normalize mixed boolean/numeric/text survey flags into binary 0/1.
     if pd.api.types.is_numeric_dtype(series):
         return (pd.to_numeric(series, errors="coerce").fillna(0) > 0).astype(int)
     s = series.astype(str).str.strip().str.lower()
@@ -35,16 +37,17 @@ def _to_ordinal_behaviour(series: pd.Series) -> pd.Series:
     mapped = s.map(mapping)
     if mapped.notna().mean() >= 0.3:
         return mapped.fillna(0.0)
-    # Fallback: extract leading integer if present (e.g. "2 - Sometimes")
+    # Fallback: extract leading integer if present (e.g. "2 - Sometimes").
     extracted = pd.to_numeric(s.str.extract(r"(\d+)")[0], errors="coerce")
     return extracted.fillna(0.0)
 
 
 def build_household_survey_features(data_dir: str = ".") -> pd.DataFrame:
+    # Aggregate household-level survey tables so left-joining never duplicates rows.
     base = Path(data_dir)
     frames = []
 
-    # 1. AC Roster
+    # 1. AC Roster: weekly runtime + inverter flag.
     for ac_name in ["w2_ac_roster.csv", "w3_ac_roster.csv", "w1_ac_roster.csv"]:
         p = _find_survey_csv(base, ac_name)
         if p is not None:
@@ -66,6 +69,7 @@ def build_household_survey_features(data_dir: str = ".") -> pd.DataFrame:
                 ),
                 None,
             )
+            # Clip hours to [0, 168] to guard against survey entry typos.
             ac["ac_day_hrs"] = (
                 pd.to_numeric(ac[day_col], errors="coerce")
                 .clip(lower=0, upper=168)
@@ -91,7 +95,7 @@ def build_household_survey_features(data_dir: str = ".") -> pd.DataFrame:
             frames.append(agg_ac)
             break
 
-    # 2. Appliance Usage
+    # 2. Appliance Usage: count and total weekly hours.
     for app_name in [
         "w2_appliance_usage.csv",
         "w3_appliance_usage.csv",
@@ -119,7 +123,7 @@ def build_household_survey_features(data_dir: str = ".") -> pd.DataFrame:
             frames.append(agg_app)
             break
 
-    # 3. Electricity Generation / Cooking / Backup
+    # 3. Electricity Generation / Cooking / Backup (Wave 1).
     eg_path = _find_survey_csv(
         base, "w1_electricity_generation_water_heating_cooking.csv"
     )
@@ -140,7 +144,7 @@ def build_household_survey_features(data_dir: str = ".") -> pd.DataFrame:
         out_eg = out_eg.groupby("household_ID", as_index=False).max()
         frames.append(out_eg)
 
-    # 4. Fan Roster (NEW)
+    # 4. Fan Roster: total & night-time share.
     for fan_name in ["w2_fan_roster.csv", "w3_fan_roster.csv", "w1_fan_roster.csv"]:
         p = _find_survey_csv(base, fan_name)
         if p is not None:
@@ -182,7 +186,7 @@ def build_household_survey_features(data_dir: str = ".") -> pd.DataFrame:
             frames.append(agg_fan)
             break
 
-    # 5. Wave 2 Behaviour (NEW)
+    # 5. Wave 2 Behaviour composite score.
     w2_beh_path = _find_survey_csv(base, "w2_behaviour.csv")
     if w2_beh_path is not None:
         beh2 = pd.read_csv(w2_beh_path, low_memory=False)
@@ -192,12 +196,14 @@ def build_household_survey_features(data_dir: str = ".") -> pd.DataFrame:
         for c in beh_cols:
             out_b2[c] = _to_ordinal_behaviour(beh2[c])
         out_b2["w2_behaviour_score"] = out_b2[beh_cols].mean(axis=1)
-        out_b2 = out_b2[["household_ID", "w2_behaviour_score"]].groupby(
-            "household_ID", as_index=False
-        ).mean()
+        out_b2 = (
+            out_b2[["household_ID", "w2_behaviour_score"]]
+            .groupby("household_ID", as_index=False)
+            .mean()
+        )
         frames.append(out_b2)
 
-    # 6. Wave 3 Behaviour Data (NEW)
+    # 6. Wave 3 Behaviour reduction indicators.
     w3_beh_path = _find_survey_csv(base, "w3_behaviour_data.csv")
     if w3_beh_path is not None:
         beh3 = pd.read_csv(w3_beh_path, low_memory=False)
@@ -231,6 +237,7 @@ def build_household_survey_features(data_dir: str = ".") -> pd.DataFrame:
     if not frames:
         return pd.DataFrame(columns=["household_ID"])
 
+    # Outer merge keeps households that only appear in a subset of survey waves.
     survey_df = frames[0]
     for nxt in frames[1:]:
         survey_df = survey_df.merge(nxt, on="household_ID", how="outer")
@@ -254,6 +261,7 @@ def attach_survey_features(
     for c in added_cols:
         out[c] = pd.to_numeric(out[c], errors="coerce").fillna(0)
 
+    # Preserve order and prevent duplicate feature names.
     updated_features = list(dict.fromkeys(base_feature_cols + added_cols))
     return out, updated_features
 
@@ -268,6 +276,7 @@ def build_monthly_consumption_baseline(
 
     mc = pd.read_csv(p, low_memory=False)
     mc["household_ID"] = mc["household_ID"].astype(str).str.strip()
+    # Restricting to train household IDs avoids val/test baseline leakage.
     if allowed_household_ids is not None:
         allowed = {str(h).strip() for h in allowed_household_ids}
         mc = mc[mc["household_ID"].isin(allowed)]

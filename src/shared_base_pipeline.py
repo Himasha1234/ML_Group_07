@@ -5,6 +5,7 @@ from sklearn.model_selection import GroupShuffleSplit
 
 
 def _find_smart_6hour_files(root: Path):
+    # Recursively locate all smart 6-hour meter CSV files regardless of subfolder depth.
     matches = []
     for p in sorted(root.rglob("*.csv")):
         name_low = p.name.lower()
@@ -14,6 +15,7 @@ def _find_smart_6hour_files(root: Path):
 
 
 def _find_monthly_file(root: Path):
+    # Locate the non-smart monthly consumption CSV file.
     for p in sorted(root.rglob("*.csv")):
         if p.name.lower() == "monthly_consumption.csv":
             return p
@@ -68,8 +70,10 @@ def load_and_build_shared_splits(
     df_smart = df_smart.sort_values(["household_ID", "timestamp"]).reset_index(drop=True)
     df_smart = df_smart.drop_duplicates(subset=["household_ID", "timestamp"], keep="last")
 
+    # Smart meter readings are cumulative imports; diff() converts them to interval usage.
     df_smart["consumption_kwh"] = df_smart.groupby("household_ID")["raw_val"].diff()
     df_smart = df_smart.dropna(subset=["consumption_kwh"])
+    # Filter negative resets and extreme meter-rollover spikes.
     df_smart = df_smart[
         (df_smart["consumption_kwh"] >= 0)
         & (df_smart["consumption_kwh"] <= max_smart_interval_kwh)
@@ -110,6 +114,7 @@ def load_and_build_shared_splits(
     df_all = pd.concat(
         [df_smart[common_cols], df_monthly[common_cols]], ignore_index=True
     )
+    # Keep households with enough history for lag/rolling features.
     hh_counts = df_all["household_ID"].value_counts()
     valid_hhs = hh_counts[hh_counts >= 5].index
     df_all = df_all[df_all["household_ID"].isin(valid_hhs)].copy()
@@ -118,6 +123,7 @@ def load_and_build_shared_splits(
     df_sub = df_all[df_all["household_ID"].isin(selected_hhs)].copy()
     df_sub = df_sub.sort_values(["household_ID", "timestamp"]).reset_index(drop=True)
 
+    # Compute spike threshold per meter_type so smart and monthly meters stay comparable.
     p90_per_meter = df_sub.groupby("meter_type")["consumption_kwh"].quantile(
         spike_quantile
     )
@@ -126,10 +132,12 @@ def load_and_build_shared_splits(
         df_sub["consumption_kwh"] > df_sub["p90_threshold"]
     ).astype(int)
 
+    # Calendar features derived strictly from the row's own timestamp.
     df_sub["hour"] = df_sub["timestamp"].dt.hour
     df_sub["day_of_week"] = df_sub["timestamp"].dt.dayofweek
     df_sub["is_weekend"] = df_sub["day_of_week"].isin([5, 6]).astype(int)
 
+    # Shift(1) ensures lags and rolling stats only use past observations (no leakage).
     g = df_sub.groupby("household_ID")["consumption_kwh"]
     df_sub["lag_1"] = g.shift(1)
     df_sub["lag_2"] = g.shift(2)
@@ -158,6 +166,7 @@ def load_and_build_shared_splits(
         subset=base_feature_cols + ["spike_target", "household_ID"]
     ).reset_index(drop=True)
 
+    # GroupShuffleSplit prevents the same household from appearing in both train and test.
     gss_test = GroupShuffleSplit(
         n_splits=1, test_size=0.15, random_state=random_state
     )
@@ -169,6 +178,7 @@ def load_and_build_shared_splits(
     df_trainval = df_clean.iloc[trainval_idx].reset_index(drop=True)
     df_test = df_clean.iloc[test_idx].reset_index(drop=True)
 
+    # Second group split carves out validation from trainval (~70/15/15 overall).
     gss_val = GroupShuffleSplit(
         n_splits=1, test_size=0.1765, random_state=random_state
     )
