@@ -12,6 +12,8 @@ def save_member3_artifacts(
     y_test,
     test_probs,
     test_preds,
+    feature_cols: list | None = None,
+    threshold: float = 0.5,
     reports_dir: str = "reports/member3",
     models_dir: str = "models/member3",
 ):
@@ -33,27 +35,27 @@ def save_member3_artifacts(
     clf = model.named_steps.get("clf") if hasattr(model, "named_steps") else model
     loss_curve = getattr(clf, "loss_curve_", None)
     if loss_curve is not None and len(loss_curve) > 0:
-        plt.figure(figsize=(7, 4))
-        plt.plot(range(1, len(loss_curve) + 1), loss_curve, marker="o", markersize=3)
-        plt.title("Member 3 MLP — Training Loss Curve")
-        plt.xlabel("Iteration / Epoch")
-        plt.ylabel("Log Loss")
-        plt.grid(True, alpha=0.3)
-        plt.tight_layout()
-        plt.savefig(rep_path / "member3_loss_curve.png", dpi=150)
-        plt.close()
+        fig, ax = plt.subplots(figsize=(7, 4))
+        ax.plot(range(1, len(loss_curve) + 1), loss_curve, marker="o", markersize=3)
+        ax.set_title("Member 3 MLP — Training Loss Curve")
+        ax.set_xlabel("Iteration / Epoch")
+        ax.set_ylabel("Log Loss")
+        ax.grid(True, alpha=0.3)
+        fig.tight_layout()
+        fig.savefig(rep_path / "member3_loss_curve.png", dpi=150)
+        plt.close(fig)
 
     # 3. PR curve
     prec, rec, _ = precision_recall_curve(y_test, test_probs)
-    plt.figure(figsize=(7, 4))
-    plt.plot(rec, prec)
-    plt.title("Member 3 MLP — Test Precision-Recall Curve")
-    plt.xlabel("Recall")
-    plt.ylabel("Precision")
-    plt.grid(True, alpha=0.3)
-    plt.tight_layout()
-    plt.savefig(rep_path / "member3_pr_curve.png", dpi=150)
-    plt.close()
+    fig, ax = plt.subplots(figsize=(7, 4))
+    ax.plot(rec, prec)
+    ax.set_title("Member 3 MLP — Test Precision-Recall Curve")
+    ax.set_xlabel("Recall")
+    ax.set_ylabel("Precision")
+    ax.grid(True, alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(rep_path / "member3_pr_curve.png", dpi=150)
+    plt.close(fig)
 
     # 4. ROC curve
     fig, ax = plt.subplots(figsize=(7, 4))
@@ -67,10 +69,18 @@ def save_member3_artifacts(
     # 5. Confusion Matrix
     fig, ax = plt.subplots(figsize=(5.5, 4.5))
     ConfusionMatrixDisplay.from_predictions(y_test, test_preds, ax=ax, cmap="Blues")
-    ax.set_title("Member 3 MLP — Test Confusion Matrix")
+    ax.set_title(f"Member 3 MLP — Test Confusion Matrix (th={threshold:.2f})")
     fig.tight_layout()
     fig.savefig(rep_path / "member3_confusion_matrix.png", dpi=150)
     plt.close(fig)
 
-    # 6. Local model checkpoint (ignored by Git)
-    joblib.dump(model, mod_path / "member3_mlp_pipeline.joblib")
+    # 6. Bundled local checkpoint (ignored by Git)
+    artifact = {
+        "model": model,
+        "feature_cols": list(feature_cols) if feature_cols is not None else metrics.get("features", []),
+        "threshold": float(threshold),
+        "val_f1": metrics.get("val_f1"),
+        "use_survey_features": metrics.get("use_survey_features", True),
+        "use_monthly_baseline": metrics.get("use_monthly_baseline", True),
+    }
+    joblib.dump(artifact, mod_path / "member3_mlp_pipeline.joblib")
