@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+
 import joblib
 import matplotlib.pyplot as plt
 import numpy as np
@@ -9,6 +10,7 @@ from sklearn.metrics import (
     ConfusionMatrixDisplay,
     PrecisionRecallDisplay,
     RocCurveDisplay,
+    classification_report,
     precision_recall_curve,
 )
 from sklearn.pipeline import Pipeline
@@ -26,13 +28,23 @@ def main():
     reports_dir.mkdir(parents=True, exist_ok=True)
     models_dir.mkdir(parents=True, exist_ok=True)
 
-    X_train, y_train, X_val, y_val, X_test, y_test, feature_cols = prepare_member2_datasets(
+    (
+        X_train,
+        y_train,
+        X_val,
+        y_val,
+        X_test,
+        y_test,
+        feature_cols,
+        split_spike_rates,
+    ) = prepare_member2_datasets(
         data_dir="data",
         n_households=250,
+        use_survey_features=True,
+        use_monthly_baseline=True,
         random_state=42,
     )
 
-    # Tune RF hyperparameters on train/val only (no test leakage)
     candidates = [
         {"n_estimators": 200, "max_depth": 8, "min_samples_leaf": 2},
         {"n_estimators": 200, "max_depth": 12, "min_samples_leaf": 2},
@@ -45,6 +57,7 @@ def main():
     best_th = 0.5
     best_val_f1 = -1.0
     best_pipe = None
+    best_val_probs = None
 
     for cfg in candidates:
         pipe = Pipeline(
@@ -71,40 +84,51 @@ def main():
             best_th = th
             best_cfg = cfg
             best_pipe = pipe
+            best_val_probs = val_probs
 
-    # Final evaluation on held-out test set
+    val_default_0_5 = evaluate_predictions(y_val, best_val_probs, 0.50)
+    val_tuned = evaluate_predictions(y_val, best_val_probs, best_th)
+
     test_probs = best_pipe.predict_proba(X_test)[:, 1]
+    test_default_0_5 = evaluate_predictions(y_test, test_probs, 0.50)
+    test_tuned = evaluate_predictions(y_test, test_probs, best_th)
     test_preds = (test_probs >= best_th).astype(int)
-    test_metrics = evaluate_predictions(y_test, test_probs, best_th)
 
-    # Save local-only model artifact (gitignored)
     model_path = models_dir / "member2_tree_model.joblib"
     joblib.dump(
         {
             "model": best_pipe,
-            "threshold": best_th,
+            "threshold": float(best_th),
             "feature_cols": feature_cols,
             "best_params": best_cfg,
+            "use_survey_features": True,
+            "use_monthly_baseline": True,
         },
         model_path,
     )
 
-    # Save metrics JSON contract
+    report_dict = classification_report(
+        y_test, test_preds, output_dict=True, zero_division=0
+    )
+
     metrics_payload = {
+        "model": "Member2_RandomForest",
         "member": "Member 2 (CIT-24-01-0345 - Umayanga)",
         "model_family": "Trees & Ensembles (RandomForestClassifier)",
         "selected_params": best_cfg,
-        "val_best_f1": float(best_val_f1),
-        "tuned_threshold": float(best_th),
-        "accuracy": test_metrics["accuracy"],
-        "precision": test_metrics["precision"],
-        "recall": test_metrics["recall"],
-        "f1": test_metrics["f1"],
-        "roc_auc": test_metrics["roc_auc"],
-        "pr_auc": test_metrics["pr_auc"],
-        "confusion_matrix": test_metrics["confusion_matrix"],
+        "n_features": len(feature_cols),
         "feature_count": len(feature_cols),
         "features": feature_cols,
+        "use_survey_features": True,
+        "use_monthly_baseline": True,
+        "split_spike_rates": split_spike_rates,
+        "threshold": round(float(best_th), 4),
+        "val_f1": round(float(best_val_f1), 4),
+        "val_default_0_5": val_default_0_5,
+        "val_tuned": val_tuned,
+        "test_default_0_5": test_default_0_5,
+        "test_tuned": test_tuned,
+        "test": report_dict,
     }
     metrics_path = reports_dir / "member2_metrics.json"
     metrics_path.write_text(json.dumps(metrics_payload, indent=2), encoding="utf-8")
@@ -132,7 +156,7 @@ def main():
     fig, ax = plt.subplots(figsize=(6, 5))
     disp = PrecisionRecallDisplay(precision=prec, recall=rec, name="Random Forest")
     disp.plot(ax=ax)
-    ax.set_title(f"Member 2 Precision-Recall Curve (PR-AUC={test_metrics['pr_auc']:.4f})")
+    ax.set_title(f"Member 2 Precision-Recall Curve (PR-AUC={test_tuned['pr_auc']:.4f})")
     fig.tight_layout()
     fig.savefig(reports_dir / "member2_pr_curve.png", dpi=150)
     plt.close(fig)
@@ -154,7 +178,7 @@ def main():
 
     print("Saved:", model_path)
     print("Saved:", metrics_path)
-    print("Best params:", best_cfg, "Val F1:", round(best_val_f1, 4), "Threshold:", round(best_th, 2))
+    print("Features:", len(feature_cols), "| Best params:", best_cfg, "| Threshold:", round(best_th, 2))
 
 
 if __name__ == "__main__":

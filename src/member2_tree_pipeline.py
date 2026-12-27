@@ -22,27 +22,36 @@ from src.build_survey_features import (
 from src.shared_base_pipeline import load_and_build_shared_splits
 
 
-def prepare_member2_datasets(data_dir: str = ".", n_households: int = 250, random_state: int = 42):
-    df_train, df_val, df_test, base_cols = load_and_build_shared_splits(
+def prepare_member2_datasets(
+    data_dir: str = "data",
+    n_households: int = 250,
+    use_survey_features: bool = True,
+    use_monthly_baseline: bool = True,
+    random_state: int = 42,
+):
+    df_train, df_val, df_test, feature_cols = load_and_build_shared_splits(
         data_dir=data_dir,
         n_households=n_households,
         random_state=random_state,
     )
 
-    survey_df = build_household_survey_features(data_dir=data_dir)
-    df_train, cols_1 = attach_survey_features(df_train, survey_df, base_cols)
-    df_val, _ = attach_survey_features(df_val, survey_df, base_cols)
-    df_test, _ = attach_survey_features(df_test, survey_df, base_cols)
+    if use_survey_features:
+        survey_df = build_household_survey_features(data_dir=data_dir)
+        df_train, feature_cols = attach_survey_features(df_train, survey_df, feature_cols)
+        df_val, _ = attach_survey_features(df_val, survey_df, feature_cols)
+        df_test, _ = attach_survey_features(df_test, survey_df, feature_cols)
 
-    # Leakage-free monthly stats: fit/compute only on train household IDs
-    train_ids = df_train["household_ID"].unique()
-    monthly_df = build_monthly_consumption_baseline(
-        data_dir=data_dir,
-        allowed_household_ids=train_ids,
-    )
-    df_train, feature_cols = attach_monthly_consumption_features(df_train, monthly_df, cols_1)
-    df_val, _ = attach_monthly_consumption_features(df_val, monthly_df, cols_1)
-    df_test, _ = attach_monthly_consumption_features(df_test, monthly_df, cols_1)
+    if use_monthly_baseline:
+        train_ids = df_train["household_ID"].unique()
+        monthly_df = build_monthly_consumption_baseline(
+            data_dir=data_dir,
+            allowed_household_ids=train_ids,
+        )
+        df_train, feature_cols = attach_monthly_consumption_features(
+            df_train, monthly_df, feature_cols
+        )
+        df_val, _ = attach_monthly_consumption_features(df_val, monthly_df, feature_cols)
+        df_test, _ = attach_monthly_consumption_features(df_test, monthly_df, feature_cols)
 
     X_train = df_train[feature_cols].apply(lambda s: s.astype(float))
     y_train = df_train["spike_target"].astype(int).to_numpy()
@@ -53,7 +62,22 @@ def prepare_member2_datasets(data_dir: str = ".", n_households: int = 250, rando
     X_test = df_test[feature_cols].apply(lambda s: s.astype(float))
     y_test = df_test["spike_target"].astype(int).to_numpy()
 
-    return X_train, y_train, X_val, y_val, X_test, y_test, feature_cols
+    split_spike_rates = {
+        "train": round(float(np.mean(y_train)), 4),
+        "val": round(float(np.mean(y_val)), 4),
+        "test": round(float(np.mean(y_test)), 4),
+    }
+
+    return (
+        X_train,
+        y_train,
+        X_val,
+        y_val,
+        X_test,
+        y_test,
+        feature_cols,
+        split_spike_rates,
+    )
 
 
 def tune_threshold_on_val(y_val: np.ndarray, val_probs: np.ndarray):
@@ -80,21 +104,36 @@ def evaluate_predictions(y_true: np.ndarray, probs: np.ndarray, threshold: float
     preds = (probs >= threshold).astype(int)
     cm = confusion_matrix(y_true, preds, labels=[0, 1])
     return {
-        "threshold": float(threshold),
-        "accuracy": float(accuracy_score(y_true, preds)),
-        "precision": float(precision_score(y_true, preds, zero_division=0)),
-        "recall": float(recall_score(y_true, preds, zero_division=0)),
-        "f1": float(f1_score(y_true, preds, zero_division=0)),
-        "roc_auc": float(roc_auc_score(y_true, probs)) if len(np.unique(y_true)) > 1 else 0.0,
-        "pr_auc": float(average_precision_score(y_true, probs)) if len(np.unique(y_true)) > 1 else 0.0,
+        "threshold": round(float(threshold), 4),
+        "accuracy": round(float(accuracy_score(y_true, preds)), 4),
+        "precision": round(float(precision_score(y_true, preds, zero_division=0)), 4),
+        "recall": round(float(recall_score(y_true, preds, zero_division=0)), 4),
+        "f1": round(float(f1_score(y_true, preds, zero_division=0)), 4),
+        "roc_auc": round(float(roc_auc_score(y_true, probs)), 4)
+        if len(np.unique(y_true)) > 1
+        else None,
+        "pr_auc": round(float(average_precision_score(y_true, probs)), 4)
+        if len(np.unique(y_true)) > 1
+        else None,
         "confusion_matrix": cm.tolist(),
     }
 
 
 def main():
-    X_train, y_train, X_val, y_val, X_test, y_test, feature_cols = prepare_member2_datasets(
+    (
+        X_train,
+        y_train,
+        X_val,
+        y_val,
+        X_test,
+        y_test,
+        feature_cols,
+        split_spike_rates,
+    ) = prepare_member2_datasets(
         data_dir="data",
         n_households=250,
+        use_survey_features=True,
+        use_monthly_baseline=True,
         random_state=42,
     )
 
@@ -142,13 +181,16 @@ def main():
     rf_test_probs = rf_pipe.predict_proba(X_test)[:, 1]
     hgb_test_probs = hgb_pipe.predict_proba(X_test)[:, 1]
 
-    rf_test = evaluate_predictions(y_test, rf_test_probs, rf_th)
-    hgb_test = evaluate_predictions(y_test, hgb_test_probs, hgb_th)
+    rf_test_05 = evaluate_predictions(y_test, rf_test_probs, 0.50)
+    rf_test_tuned = evaluate_predictions(y_test, rf_test_probs, rf_th)
+    hgb_test_05 = evaluate_predictions(y_test, hgb_test_probs, 0.50)
+    hgb_test_tuned = evaluate_predictions(y_test, hgb_test_probs, hgb_th)
 
     print(f"Features ({len(feature_cols)}): {feature_cols[:8]} ...")
-    print(f"RF  val best F1={rf_val_f1:.4f} @ th={rf_th:.2f} | TEST metrics: {rf_test}")
-    print(f"HGB val best F1={hgb_val_f1:.4f} @ th={hgb_th:.2f} | TEST metrics: {hgb_test}")
-    print("\nRF Test Classification Report:")
+    print(f"Split spike rates: {split_spike_rates}")
+    print(f"RF  val best F1={rf_val_f1:.4f} @ th={rf_th:.2f} | TEST 0.50={rf_test_05} | TEST tuned={rf_test_tuned}")
+    print(f"HGB val best F1={hgb_val_f1:.4f} @ th={hgb_th:.2f} | TEST 0.50={hgb_test_05} | TEST tuned={hgb_test_tuned}")
+    print("\nRF Test Classification Report (tuned):")
     print(classification_report(y_test, (rf_test_probs >= rf_th).astype(int), digits=4))
 
 

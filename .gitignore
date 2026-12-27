@@ -1,4 +1,3 @@
-@"
 # Python & virtual environments
 __pycache__/
 *.py[cod]
@@ -19,11 +18,12 @@ env/
 !data/README.md
 
 # Trained model weights & runtime telemetry
-models/*.pkl
-models/*.joblib
-models/*.pt
-models/*.pth
-models/*.h5
+models/
+*.pkl
+*.joblib
+*.pt
+*.pth
+*.h5
 app/latest_telemetry.json
 *.log
 
@@ -31,4 +31,3 @@ app/latest_telemetry.json
 .DS_Store
 Thumbs.db
 .vscode/
-"@ | Out-File -FilePath .gitignore -Encoding utf8
