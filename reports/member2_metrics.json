@@ -1,0 +1,42 @@
+{
+  "member": "Member 2 (CIT-24-01-0345 - Umayanga)",
+  "model_family": "Trees & Ensembles (RandomForestClassifier)",
+  "selected_params": {
+    "n_estimators": 400,
+    "max_depth": null,
+    "min_samples_leaf": 4
+  },
+  "val_best_f1": 0.511326860841424,
+  "tuned_threshold": 0.24000000000000002,
+  "accuracy": 0.8810766273001922,
+  "precision": 0.37355371900826445,
+  "recall": 0.8071428571428572,
+  "f1": 0.5107344632768361,
+  "roc_auc": 0.8953914651251753,
+  "pr_auc": 0.37223851659247964,
+  "confusion_matrix": [
+    [
+      2982,
+      379
+    ],
+    [
+      54,
+      226
+    ]
+  ],
+  "feature_count": 12,
+  "features": [
+    "hour",
+    "day_of_week",
+    "is_weekend",
+    "is_smart",
+    "lag_1",
+    "lag_2",
+    "rolling_mean_3",
+    "rolling_std_3",
+    "monthly_consumption_mean",
+    "monthly_consumption_max",
+    "monthly_consumption_std",
+    "monthly_consumption_range"
+  ]
+}
